@@ -281,7 +281,7 @@ const fakeFetch = () => {
     // Reasoning first, the same text in delta.reasoning and delta.reasoning_details.
     const thoughts = sc.reasoning ? sc.reasoning.split(/(?<=\s)/) : [];
     const events = thoughts.map(w => ({ model: served, provider: "MockProvider",
-      choices: [{ delta: sc.detailsOnly ? { content: "", reasoning_details: [{ type: "reasoning.text", text: w }] }
+      choices: [{ delta: sc.detailsOnly ? { content: "", reasoning: sc.emptyPlain ? "" : undefined, reasoning_details: [{ type: "reasoning.text", text: w }] }
         : { content: "", reasoning: w, reasoning_details: [{ type: "reasoning.text", text: w }] } }] }));
     words.forEach(w => events.push({ model: served, provider: "MockProvider", choices: [{ delta: { content: w } }] }));
     if (sc.kind === "midstream-error") events.push({ error: { message: sc.message } });
@@ -2843,6 +2843,11 @@ await send("both fields");
 const bothSeen = await seenSummary("^Thought for");
 await idle();
 check("thinking: text sent in both fields is counted once", bothSeen.endsWith("2 words"), bothSeen);
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", reasoning: "red green blue amber ", detailsOnly: true, emptyPlain: true, text: "and the reply follows here", delayMs: 150 }));
+await send("empty plain field");
+const emptyPlainSeen = await seenSummary("^Thought for");
+await idle();
+check("thinking: an empty reasoning field doesn't hide the details", emptyPlainSeen.endsWith("4 words"), emptyPlainSeen);
 
 // Thinking that never becomes a reply says so instead of "empty response".
 await page.evaluate(() => window.__scenarios.push({ kind: "ok", reasoning: "plan plan plan ", finishReason: "length" }));
@@ -2864,6 +2869,11 @@ await page.waitForFunction(() => !document.getElementById("effort-row").hidden);
 const effortOpts = await page.$$eval("#effort-select option", os => os.map(o => o.value + ":" + o.textContent));
 check("speed: the thinking choice lists this model's levels and its default", JSON.stringify(effortOpts) === JSON.stringify([":Model's default (medium)", "high:High", "medium:Medium", "low:Low", "none:Off (no thinking)"]), JSON.stringify(effortOpts));
 await page.selectOption("#effort-select", "low");
+await page.fill("#model-filter", "claude");
+await page.dispatchEvent("#model-filter", "input");
+await page.fill("#model-filter", "");
+await page.dispatchEvent("#model-filter", "input");
+check("speed: a filter change keeps the unsaved thinking choice", (await page.$eval("#effort-select", e => e.value)) === "low", await page.$eval("#effort-select", e => e.value));
 await page.selectOption("#route-select", "throughput");
 await page.click("#save-settings");
 await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "quick" }));

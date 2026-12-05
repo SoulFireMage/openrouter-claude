@@ -3119,6 +3119,7 @@
     updateAAStatus();
     systemPromptInput.value = storageGet(KEYS.systemPrompt) || "";
     routeSelect.value = storageGet(KEYS.route) || "";
+    effortShownFor = null;
     chosenModel = storageGet(KEYS.model) || "";
     updateModelLabel(chosenModel);
     syncFilterControls();
@@ -3257,8 +3258,16 @@
     return typeof e === "string" && EFFORT_ORDER.indexOf(e) !== -1 ? e : "";
   }
 
+  // The model the thinking choice is showing; null makes the next render
+  // read the saved choice afresh (on opening settings).
+  var effortShownFor = null;
+
   function renderEffort(m) {
     var t = m && m.thinking;
+    // Re-rendering the same model (a filter changed, scores arrived) keeps
+    // what was picked but not yet saved.
+    var draft = m && effortShownFor === m.id && !effortSelect.hidden ? effortSelect.value : null;
+    effortShownFor = m ? m.id : null;
     effortSelect.innerHTML = "";
     if (!t) { effortRow.hidden = true; return; }
     var choices = t.efforts === null ? ["high", "medium", "low", "minimal", "none"] : t.efforts.slice();
@@ -3283,7 +3292,7 @@
       o.textContent = EFFORT_NAMES[e];
       effortSelect.appendChild(o);
     });
-    var saved = effortFor(m.id);
+    var saved = draft !== null ? draft : effortFor(m.id);
     effortSelect.value = choices.indexOf(saved) !== -1 ? saved : "";
     effortHint.textContent = "Less thinking means a quicker first word, and usually a less careful reply.";
   }
@@ -4306,7 +4315,7 @@
   // nothing is shown twice; otherwise the readable parts of the details.
   function reasoningPiece(delta) {
     if (!delta) return "";
-    if (typeof delta.reasoning === "string") return delta.reasoning;
+    if (typeof delta.reasoning === "string" && delta.reasoning) return delta.reasoning;
     if (Array.isArray(delta.reasoning_details)) {
       return delta.reasoning_details.map(function (d) {
         if (!d) return "";
@@ -4459,6 +4468,8 @@
     // The status line: waiting, then thinking, then (once the reply starts)
     // how long it thought. Gone if the model wrote straight away.
     function updateThinking() {
+      // While a dropped connection waits to reconnect, there is nothing to time.
+      if (assistantEl.classList.contains("generating")) return;
       var now = performance.now();
       if (fullText) {
         thinkingEl.classList.remove("live");
