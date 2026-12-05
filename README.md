@@ -31,6 +31,16 @@ just static files.
   one. A new chat is only saved once you send something. Switching chats
   stops any reply still streaming; the partial reply is kept in its own chat.
 - Streaming replies with a **Stop** button (partial text is kept).
+- **Thinking shown as it happens.** Until the first word of a reply, the
+  bubble says "Waiting for the model… 12s", then "Thinking… 40s · 900 words"
+  for models that think out loud; tap it to read the thinking. The footer
+  keeps how long it thought. The thinking itself isn't stored or sent back.
+- **Speed controls in settings.** For models that allow it, *Thinking for
+  this model* sets how hard it thinks (less thinking, quicker first word);
+  models that always think and can't be adjusted say so. *Provider choice*
+  can ask OpenRouter for the fastest provider instead of its balanced pick.
+  Claude models ask for the conversation to be cached, so long chats are
+  read back faster and cheaper on the next turn.
 - **Retry** on any failed request, including one left dangling by a reload.
 - **Regenerate, edit, remove.** On the last exchange, ↻ asks again with
   whichever model is chosen now (an image model can replace a text reply,

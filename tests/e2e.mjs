@@ -244,11 +244,13 @@ const fakeFetch = () => {
         { id: "openai/gpt-4o-mini", name: "OpenAI: GPT-4o mini", context_length: 128000,
           pricing: { prompt: "0.00000015", completion: "0.0000006" },
           architecture: { modality: "text+image->text", input_modalities: ["text", "image"], output_modalities: ["text"] },
-          supported_parameters: ["tools", "temperature"] },
+          supported_parameters: ["tools", "temperature"],
+          reasoning: { mandatory: true } },
         { id: "anthropic/claude-sonnet-4", name: "Anthropic: Claude Sonnet 4", context_length: 200000,
           pricing: { prompt: "0.000003", completion: "0.000015" },
           architecture: { input_modalities: ["text", "image"] },
-          supported_parameters: ["tools", "reasoning", "include_reasoning"] },
+          supported_parameters: ["tools", "reasoning", "include_reasoning"],
+          reasoning: { mandatory: false, supported_efforts: ["high", "medium", "low", "none"], default_effort: "medium" } },
         { id: "meta-llama/llama-3-8b:free", name: "Meta: Llama 3 8B (free)", context_length: 8192,
           pricing: { prompt: "0", completion: "0" },
           architecture: { input_modalities: ["text"] },
@@ -274,11 +276,16 @@ const fakeFetch = () => {
     if (sc.kind === "http") {
       return new Response(JSON.stringify({ error: { message: sc.message, code: sc.status } }), { status: sc.status });
     }
-    const words = (sc.text || "").split(/(?<=\s)/);
+    const words = sc.text ? sc.text.split(/(?<=\s)/) : [];
     const served = sc.servedModel || JSON.parse(opts.body).model;
-    const events = words.map(w => ({ model: served, provider: "MockProvider", choices: [{ delta: { content: w } }] }));
+    // Reasoning first, the same text in delta.reasoning and delta.reasoning_details.
+    const thoughts = sc.reasoning ? sc.reasoning.split(/(?<=\s)/) : [];
+    const events = thoughts.map(w => ({ model: served, provider: "MockProvider",
+      choices: [{ delta: sc.detailsOnly ? { content: "", reasoning: sc.emptyPlain ? "" : undefined, reasoning_details: [{ type: "reasoning.text", text: w }] }
+        : { content: "", reasoning: w, reasoning_details: [{ type: "reasoning.text", text: w }] } }] }));
+    words.forEach(w => events.push({ model: served, provider: "MockProvider", choices: [{ delta: { content: w } }] }));
     if (sc.kind === "midstream-error") events.push({ error: { message: sc.message } });
-    else if (sc.kind !== "drop-mid") events.push({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 12, completion_tokens: words.length, cost: 0.00042 } });
+    else if (sc.kind !== "drop-mid") events.push({ choices: [{ delta: {}, finish_reason: sc.finishReason || "stop" }], usage: { prompt_tokens: 12, completion_tokens: thoughts.length + words.length, cost: 0.00042 } });
     const body = sse(events, sc.delayMs || 0, opts.signal, sc.kind === "drop-mid");
     return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
   };
@@ -555,7 +562,7 @@ check("no dangling streaming bubble", (await page.$$(".msg.assistant.streaming")
 await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "one two three four five six seven eight nine ten", delayMs: 150 }));
 await page.click(".retry-btn");
 await page.waitForFunction(() => document.querySelector("#send-btn").classList.contains("stop"));
-await page.waitForFunction(() => (document.querySelector(".msg.assistant.streaming") || {}).textContent?.length > 8);
+await page.waitForFunction(() => (document.querySelector(".msg.assistant.streaming .msg-body") || {}).textContent?.length > 8);
 await page.click("#send-btn");
 await page.waitForFunction(() => !document.querySelector("#send-btn").classList.contains("stop"));
 const lastHtml = (await assistantTexts()).pop();
@@ -610,7 +617,7 @@ check("switch back restores old chat", (await page.textContent("#chat-title")) =
 // Switch away mid-stream: reply must land in the chat it was sent from.
 await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "slow one two three four five six", delayMs: 120 }));
 await page.click(".retry-btn");
-await page.waitForFunction(() => (document.querySelector(".msg.assistant.streaming") || {}).textContent?.length > 4);
+await page.waitForFunction(() => (document.querySelector(".msg.assistant.streaming .msg-body") || {}).textContent?.length > 4);
 await page.click("#open-chats");
 await page.click(`.chat-row:nth-child(1) .chat-open`);
 await page.waitForTimeout(1200);
@@ -2786,6 +2793,110 @@ await page.evaluate(() => localStorage.removeItem("__idbDown"));
 await page.reload({ waitUntil: "load" });
 await page.waitForFunction(() => localStorage.getItem("orc_store") === "idb" && !Object.keys(localStorage).some(k => k.startsWith("orc_chat_")), null, { timeout: 10000 });
 check("fallback: they move into the database when one becomes available", Object.values(await page.evaluate(() => window.__chatDump())).some(j => j.includes("kept the old way")) && (await page.textContent("#messages")).includes("kept the old way"));
+await putDevice(dev({}));
+
+// ---------- Thinking shown as it happens, and speed settings ----------
+await putDevice(dev({}));
+await page.waitForFunction(() => !document.getElementById("composer").disabled);
+const lastBubble = () => page.$$eval(".msg.assistant", els => { const el = els[els.length - 1]; return {
+  summary: el.querySelector(".thinking summary")?.textContent || "",
+  live: !!el.querySelector(".thinking.live"),
+  hidden: !el.querySelector(".thinking") || el.querySelector(".thinking").hidden,
+  open: !!el.querySelector(".thinking")?.open,
+  thinking: el.querySelector(".thinking-body")?.textContent || "",
+  text: el.textContent,
+  meta: el.querySelector(".meta")?.textContent || "" }; });
+const lastReqNow = () => page.evaluate(() => window.__requests[window.__requests.length - 1]);
+
+const story = "The reader wants chapter five. Pick up where the storm left off. ";
+await page.evaluate((r) => window.__scenarios.push({ kind: "ok", reasoning: r, text: "Chapter five began at **dawn**.", delayMs: 150 }), story);
+await send("write chapter five");
+await page.waitForSelector(".msg.assistant.streaming .thinking.live");
+check("thinking: a waiting line shows before anything arrives", (await lastBubble()).summary.startsWith("Waiting for the model"), (await lastBubble()).summary);
+await page.waitForFunction(() => /^Thinking… \d+s · \d+ words$/.test(document.querySelector(".msg.assistant.streaming .thinking summary")?.textContent || ""));
+let bub = await lastBubble();
+check("thinking: while it thinks, the time and word count show, folded away", bub.live && !bub.open, JSON.stringify(bub));
+await page.click(".msg.assistant.streaming .thinking summary");
+await page.waitForFunction(() => (document.querySelector(".msg.assistant.streaming .thinking-body")?.textContent || "").includes("storm"));
+check("thinking: opening it shows the thinking as plain text", (await lastBubble()).open);
+await idle();
+bub = await lastBubble();
+const storyEntry = (await curChat()).pop();
+check("thinking: the reply arrives and the footer says how long it thought", bub.text.includes("Chapter five began at dawn.") && /thought \d+s/.test(bub.meta) && typeof storyEntry.timing.think === "number", JSON.stringify(bub));
+check("thinking: the thinking text is not stored with the reply", storyEntry.content === "Chapter five began at **dawn**." && !("reasoning" in storyEntry) && !JSON.stringify(storyEntry).includes("storm left off"), JSON.stringify(storyEntry));
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "fine" }));
+await send("and then?");
+await idle();
+let sreq = await lastReqNow();
+check("thinking: it is never sent back to the model", !JSON.stringify(sreq.messages).includes("storm left off") && sreq.messages.every(m => Object.keys(m).join() === "role,content"), JSON.stringify(sreq.messages));
+check("thinking: a reply written straight away shows no thinking line", (await lastBubble()).hidden && !(await lastBubble()).meta.includes("thought"), JSON.stringify(await lastBubble()));
+
+// Only reasoning_details, and the same text sent twice: shown once either way.
+const seenSummary = (re) => page.waitForFunction((src) => { const t = document.querySelector(".msg.assistant.streaming .thinking summary")?.textContent || ""; return new RegExp(src).test(t) ? t : false; }, re).then(h => h.jsonValue());
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", reasoning: "one two three ", detailsOnly: true, text: "done and dusted now", delayMs: 150 }));
+await send("details only");
+const detailsSeen = await seenSummary("^Thought for");
+await idle();
+check("thinking: reasoning_details alone count too", detailsSeen.endsWith("3 words"), detailsSeen);
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", reasoning: "alpha beta ", text: "ok then here it is", delayMs: 150 }));
+await send("both fields");
+const bothSeen = await seenSummary("^Thought for");
+await idle();
+check("thinking: text sent in both fields is counted once", bothSeen.endsWith("2 words"), bothSeen);
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", reasoning: "red green blue amber ", detailsOnly: true, emptyPlain: true, text: "and the reply follows here", delayMs: 150 }));
+await send("empty plain field");
+const emptyPlainSeen = await seenSummary("^Thought for");
+await idle();
+check("thinking: an empty reasoning field doesn't hide the details", emptyPlainSeen.endsWith("4 words"), emptyPlainSeen);
+
+// Thinking that never becomes a reply says so instead of "empty response".
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", reasoning: "plan plan plan ", finishReason: "length" }));
+await send("too long a think");
+await page.waitForSelector(".msg.error");
+check("thinking: running out of tokens while thinking is explained", (await page.textContent(".msg.error")).includes("ran out of output tokens while thinking"), await page.textContent(".msg.error"));
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "recovered" }));
+await page.click(".msg.error .retry-btn");
+await idle();
+
+// What is sent by default: no effort, no provider sort; Claude gets caching.
+sreq = await lastReqNow();
+check("speed: by default no thinking effort or provider sort is sent", !("reasoning" in sreq) && !("provider" in sreq) && sreq.stream === true && !!sreq.session_id, JSON.stringify(Object.keys(sreq)));
+check("speed: Claude models ask for the conversation to be cached", JSON.stringify(sreq.cache_control) === JSON.stringify({ type: "ephemeral" }), JSON.stringify(sreq.cache_control));
+
+// Settings: the thinking choice for this model, and the provider choice.
+await openSettings();
+await page.waitForFunction(() => !document.getElementById("effort-row").hidden);
+const effortOpts = await page.$$eval("#effort-select option", os => os.map(o => o.value + ":" + o.textContent));
+check("speed: the thinking choice lists this model's levels and its default", JSON.stringify(effortOpts) === JSON.stringify([":Model's default (medium)", "high:High", "medium:Medium", "low:Low", "none:Off (no thinking)"]), JSON.stringify(effortOpts));
+await page.selectOption("#effort-select", "low");
+await page.fill("#model-filter", "claude");
+await page.dispatchEvent("#model-filter", "input");
+await page.fill("#model-filter", "");
+await page.dispatchEvent("#model-filter", "input");
+check("speed: a filter change keeps the unsaved thinking choice", (await page.$eval("#effort-select", e => e.value)) === "low", await page.$eval("#effort-select", e => e.value));
+await page.selectOption("#route-select", "throughput");
+await page.click("#save-settings");
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "quick" }));
+await send("faster please");
+await idle();
+sreq = await lastReqNow();
+check("speed: a chosen effort and provider sort are sent", JSON.stringify(sreq.reasoning) === JSON.stringify({ effort: "low" }) && JSON.stringify(sreq.provider) === JSON.stringify({ sort: "throughput" }), JSON.stringify([sreq.reasoning, sreq.provider]));
+check("speed: both choices are kept", (await page.evaluate(() => localStorage.getItem("orc_effort"))) === JSON.stringify({ "anthropic/claude-sonnet-4": "low" }) && (await page.evaluate(() => localStorage.getItem("orc_route"))) === "throughput");
+
+// A model that always thinks and offers no levels: explained, nothing to pick.
+await openSettings();
+await page.click("#reset-filters");
+await page.waitForFunction(() => [...document.querySelectorAll("#model-select option")].some(o => o.value === "openai/gpt-4o-mini"));
+await page.selectOption("#model-select", "openai/gpt-4o-mini");
+check("speed: a model that always thinks says it can't be adjusted", !(await page.$eval("#effort-row", e => e.hidden)) && (await page.$eval("#effort-select", e => e.hidden)) && (await page.textContent("#effort-hint")).includes("always thinks"), await page.textContent("#effort-hint"));
+await page.selectOption("#route-select", "");
+await page.click("#save-settings");
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "other" }));
+await send("other model");
+await idle();
+sreq = await lastReqNow();
+check("speed: another model gets no effort, and no caching unless it is Claude", sreq.model === "openai/gpt-4o-mini" && !("reasoning" in sreq) && !("provider" in sreq) && !("cache_control" in sreq), JSON.stringify(Object.keys(sreq)));
+await page.evaluate(() => { localStorage.setItem("orc_model", "anthropic/claude-sonnet-4"); localStorage.removeItem("orc_effort"); });
 await putDevice(dev({}));
 
 check("no page errors", errors.length === 0, JSON.stringify(errors));
