@@ -112,6 +112,10 @@ just static files.
   sheet as readable text (as a `.txt` file if it is very long), and copies it
   to the clipboard where sharing isn't available or is refused. Shared
   exports are `.txt` files too, because Android refuses to share `.json`.
+  Export Markdown, also in settings, writes the open chat as a `.md` file,
+  with options to leave out your own messages, put each reply on its own
+  page (a "Page N" heading and a page break, for printing stories to PDF),
+  and leave out the speaker names. The choices are remembered.
   Import merges: unchanged
   chats are skipped, changed ones are added as copies, nothing already on the
   device is overwritten. Generated images aren't included in exports.

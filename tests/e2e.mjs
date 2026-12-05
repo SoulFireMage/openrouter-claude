@@ -1319,6 +1319,60 @@ check("share: the button is offered even without a share sheet", !(await page.$e
 await page.click("#share-chat");
 await page.waitForFunction(() => /copied to the clipboard/.test(document.getElementById("chat-export-status").textContent));
 check("share: with no share sheet the chat is copied", (await page.evaluate(() => navigator.clipboard.readText())) === expectedShare);
+// Markdown export with its options.
+const mdDownload = async () => {
+  const [d] = await Promise.all([page.waitForEvent("download"), page.click("#export-md")]);
+  return [d.suggestedFilename(), (await import("fs")).readFileSync(await d.path(), "utf8")];
+};
+await page.evaluate((v) => window.__chatSet("bulk5", v), JSON.stringify([
+  { role: "user", content: "start a story" }, { role: "assistant", content: "Once upon a time.", model: "m/one" },
+  { role: "user", content: "go on\nplease" }, { role: "assistant", content: "The end.", model: "m/two" }]));
+await page.reload({ waitUntil: "load" });
+await page.click("#open-settings");
+check("markdown: export offered, options start unticked", !(await page.$eval("#export-md", b => b.disabled)) &&
+  !(await page.$eval("#md-no-user", c => c.checked)) && !(await page.$eval("#md-pages", c => c.checked)) && !(await page.$eval("#md-no-names", c => c.checked)));
+let [mdName, mdText] = await mdDownload();
+check("markdown: file is a .md named after the chat", /^openrouter-chat-bulk-chat-5-\d{4}-\d{2}-\d{2}\.md$/.test(mdName), mdName);
+check("markdown: plain layout has every message with names", mdText === "# Bulk chat 5\n\n## You\n\nstart a story\n\n## m/one\n\nOnce upon a time.\n\n## You\n\ngo on\nplease\n\n## m/two\n\nThe end.\n", mdText);
+check("markdown: status confirms", (await page.textContent("#chat-export-status")) === "Exported “Bulk chat 5” as Markdown.", await page.textContent("#chat-export-status"));
+await page.check("#md-no-user");
+[mdName, mdText] = await mdDownload();
+check("markdown: my messages can be left out", mdText === "# Bulk chat 5\n\n## m/one\n\nOnce upon a time.\n\n## m/two\n\nThe end.\n", mdText);
+await page.check("#md-pages");
+[mdName, mdText] = await mdDownload();
+const brk = '<div style="page-break-after: always;"></div>';
+check("markdown: each reply is a page", mdText === "# Bulk chat 5\n\n## Page 1 · m/one\n\nOnce upon a time.\n\n" + brk + "\n\n## Page 2 · m/two\n\nThe end.\n", mdText);
+await page.check("#md-no-names");
+[mdName, mdText] = await mdDownload();
+check("markdown: pages without names", mdText === "# Bulk chat 5\n\n## Page 1\n\nOnce upon a time.\n\n" + brk + "\n\n## Page 2\n\nThe end.\n", mdText);
+await page.uncheck("#md-no-user");
+[mdName, mdText] = await mdDownload();
+check("markdown: with my messages, a page holds the prompt and its reply, prompts quoted", mdText === "# Bulk chat 5\n\n## Page 1\n\n> start a story\n\nOnce upon a time.\n\n" + brk + "\n\n## Page 2\n\n> go on\n> please\n\nThe end.\n", mdText);
+await page.uncheck("#md-no-names");
+[mdName, mdText] = await mdDownload();
+check("markdown: pages with names use subheadings", mdText === "# Bulk chat 5\n\n## Page 1\n\n### You\n\nstart a story\n\n### m/one\n\nOnce upon a time.\n\n" + brk + "\n\n## Page 2\n\n### You\n\ngo on\nplease\n\n### m/two\n\nThe end.\n", mdText);
+await page.reload({ waitUntil: "load" });
+await page.click("#open-settings");
+check("markdown: choices are remembered", !(await page.$eval("#md-no-user", c => c.checked)) && (await page.$eval("#md-pages", c => c.checked)) && !(await page.$eval("#md-no-names", c => c.checked)));
+await page.uncheck("#md-pages");
+await page.check("#md-no-user");
+await page.evaluate((v) => window.__chatSet("bulk5", v), JSON.stringify([{ role: "user", content: "only me" }]));
+await page.reload({ waitUntil: "load" });
+await page.click("#open-settings");
+let mdDownloads = 0;
+page.on("download", () => mdDownloads++);
+await page.click("#export-md");
+await page.waitForTimeout(200);
+check("markdown: nothing is downloaded when only my messages exist and they're left out", mdDownloads === 0 && /no replies yet/.test(await page.textContent("#chat-export-status")), await page.textContent("#chat-export-status"));
+await page.uncheck("#md-no-user");
+await page.evaluate(() => localStorage.removeItem("orc_md_opts"));
+await page.evaluate((v) => window.__chatSet("bulk5", v), JSON.stringify([{ role: "user", content: "question 5" }, { role: "assistant", content: "answer 5" }]));
+await page.reload({ waitUntil: "load" });
+await page.evaluate(() => {
+  window.__sharedData = [];
+  window.__shareError = null;
+  Object.defineProperty(navigator, "canShare", { configurable: true, value: () => true });
+});
 // A very long chat goes as a .txt file, which Android's share sheet accepts.
 await page.evaluate(async () => {
   window.__shareError = null;

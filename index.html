@@ -1066,6 +1066,10 @@
   }
   #settings-panel #cloud-key-row input { width: auto; margin: 2px 0 0; padding: 0; flex: none; }
   #settings-panel #cloud-key-row[hidden] { display: none; }
+  #md-box { margin-top: 14px; }
+  #md-box .checks { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+  #settings-panel #md-box .checks label { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 13px; color: var(--text); }
+  #settings-panel #md-box .checks input { width: auto; margin: 2px 0 0; padding: 0; flex: none; }
 
   #version-note { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 10px; padding-top: 10px; }
   #version-note .link-btn { margin-top: 0; font-size: 11px; }
@@ -1283,6 +1287,18 @@
       <button type="button" class="btn" id="export-chat">Export this chat</button>
       <button type="button" class="btn" id="share-chat">Share this chat</button>
     </div>
+    <div class="field" id="md-box">
+      <label>Export this chat as Markdown</label>
+      <div class="checks">
+        <label><input type="checkbox" id="md-no-user"> <span>Leave out my messages</span></label>
+        <label><input type="checkbox" id="md-pages"> <span>Each reply on its own page</span></label>
+        <label><input type="checkbox" id="md-no-names"> <span>Leave out names (who said what)</span></label>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn" id="export-md">Export Markdown</button>
+      </div>
+      <div class="hint">A page starts at each reply, with a "Page" heading and a page break that Markdown apps honour when printing to PDF. Without names, your messages are shown as quotes.</div>
+    </div>
     <div class="hint" id="chat-export-status" role="status"></div>
     <div class="btn-row">
       <button class="btn danger" id="clear-chat">Delete this chat</button>
@@ -1342,7 +1358,7 @@
   var OPENROUTER = "https://openrouter.ai/api/v1";
   // Shown in settings so it is plain which build a device is running. Keep
   // it equal to the number in sw.js's CACHE_NAME (a test checks this).
-  var APP_VERSION = 33;
+  var APP_VERSION = 34;
   var APP_TITLE = "OpenRouter Chat";
 
   /* ---------------- Storage: localStorage with in-memory fallback ---------------- */
@@ -1402,6 +1418,7 @@
     cloudUser: "orc_cloud_user",
     cloudState: "orc_cloud_state",
     cloudKek: "orc_cloud_kek",
+    mdOpts: "orc_md_opts",    // Markdown export choices: { noUser, pages, noNames }
     // Left over from the per-device Artificial Analysis key; removed on load.
     legacyAA: ["orc_aa_key", "orc_aa_cache", "orc_aa_attempt"]
   };
@@ -1906,6 +1923,8 @@
   var saveSettingsBtn = document.getElementById("save-settings");
   var clearChatBtn = document.getElementById("clear-chat");
   var exportChatBtn = document.getElementById("export-chat");
+  var exportMdBtn = document.getElementById("export-md");
+  var mdChecks = { noUser: document.getElementById("md-no-user"), pages: document.getElementById("md-pages"), noNames: document.getElementById("md-no-names") };
   var shareChatBtn = document.getElementById("share-chat");
   var chatExportStatus = document.getElementById("chat-export-status");
   var forgetKeyBtn = document.getElementById("forget-key");
@@ -2594,15 +2613,7 @@
   }
 
   function downloadJson(obj, fileName) {
-    var blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+    downloadText(JSON.stringify(obj, null, 2), fileName, "application/json");
   }
 
   // Android's share sheet only takes a short list of file types, and JSON
@@ -2625,19 +2636,102 @@
     });
   }
 
-  // A chat as readable Markdown, for sharing with a person or another app.
-  function chatAsText(chatId) {
+  // A chat as readable Markdown. Share uses the plain layout; Export
+  // Markdown takes the choices in settings:
+  //   noUser  - only the replies are written;
+  //   pages   - a page starts at each reply (with the message before it,
+  //             when that is kept), headed "Page N", with a page break;
+  //   noNames - no "You" / model headings; your messages become quotes.
+  // Returns "" when nothing is left to write.
+  var MD_PAGE_BREAK = '<div style="page-break-after: always;"></div>';
+  function chatAsMarkdown(chatId, opts) {
+    opts = opts || {};
     var meta = chatMeta(chatId);
     var messages = chatId === currentChatId ? cleanMessages(history) : loadChat(chatId);
-    var out = ["# " + ((meta && meta.title) || "Chat"), ""];
-    messages.forEach(function (m) {
-      var body = m.content;
+    var bodyOf = function (m) {
+      var body = m.content || "";
       if (!body && Array.isArray(m.images) && m.images.length) {
         body = "(" + (m.images.length === 1 ? "A generated image" : m.images.length + " generated images") + ", not included.)";
       }
-      out.push("## " + (m.role === "user" ? "You" : (m.model || "Assistant")), "", body, "");
-    });
+      return body;
+    };
+    var nameOf = function (m) { return m.role === "user" ? "You" : (m.model || "Assistant"); };
+    var kept = messages.filter(function (m) { return !(opts.noUser && m.role === "user"); });
+    if (!kept.some(function (m) { return bodyOf(m).trim(); })) return "";
+    var piece = function (m, level) {
+      var body = bodyOf(m);
+      if (opts.noNames) {
+        if (m.role === "user") body = body.split("\n").map(function (l) { return l ? "> " + l : ">"; }).join("\n");
+        return [body, ""];
+      }
+      return [level + " " + nameOf(m), "", body, ""];
+    };
+    var out = ["# " + ((meta && meta.title) || "Chat"), ""];
+    if (!opts.pages) {
+      kept.forEach(function (m) { out.push.apply(out, piece(m, "##")); });
+    } else {
+      // Group into pages: a new page begins with a message that follows a
+      // reply on the current page.
+      var pages = [];
+      var page = null;
+      kept.forEach(function (m) {
+        if (!page || page.hasReply) { page = { items: [], hasReply: false }; pages.push(page); }
+        page.items.push(m);
+        if (m.role === "assistant") page.hasReply = true;
+      });
+      pages.forEach(function (pg, i) {
+        if (i > 0) out.push(MD_PAGE_BREAK, "");
+        var only = pg.items.length === 1 && pg.items[0].role === "assistant";
+        var head = "## Page " + (i + 1);
+        if (only && !opts.noNames) head += " · " + nameOf(pg.items[0]);
+        out.push(head, "");
+        pg.items.forEach(function (m) {
+          if (only) out.push(bodyOf(m), "");
+          else out.push.apply(out, piece(m, "###"));
+        });
+      });
+    }
     return out.join("\n").replace(/\s+$/, "") + "\n";
+  }
+
+  function chatAsText(chatId) { return chatAsMarkdown(chatId, {}); }
+
+  function readMdOpts() {
+    var o = readJson(KEYS.mdOpts, {}) || {};
+    return { noUser: !!o.noUser, pages: !!o.pages, noNames: !!o.noNames };
+  }
+
+  function syncMdChecks() {
+    var o = readMdOpts();
+    Object.keys(mdChecks).forEach(function (k) { mdChecks[k].checked = o[k]; });
+  }
+
+  function saveMdOpts() {
+    var o = {};
+    Object.keys(mdChecks).forEach(function (k) { o[k] = mdChecks[k].checked; });
+    storageSet(KEYS.mdOpts, JSON.stringify(o));
+  }
+
+  function downloadText(text, fileName, type) {
+    var blob = new Blob([text], { type: type });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+  }
+
+  function exportCurrentChatMarkdown() {
+    if (!currentChatExportable()) return;
+    var meta = chatMeta(currentChatId);
+    var opts = readMdOpts();
+    var text = chatAsMarkdown(currentChatId, opts);
+    if (!text) { setChatExportStatus("Nothing to export: this chat has no replies yet.", true); return; }
+    downloadText(text, exportFileName(meta.title).replace(/\.json$/, ".md"), "text/markdown;charset=utf-8");
+    setChatExportStatus("Exported “" + meta.title + "” as Markdown.");
   }
 
   function setChatExportStatus(text, isError) {
@@ -2652,6 +2746,8 @@
   function updateChatExportButtons() {
     var ok = currentChatExportable();
     exportChatBtn.disabled = !ok;
+    exportMdBtn.disabled = !ok;
+    syncMdChecks();
     shareChatBtn.disabled = !ok;
     setChatExportStatus(ok ? "" : "Nothing to export until this chat has messages.");
   }
@@ -2846,6 +2942,8 @@
 
   exportBtn.addEventListener("click", exportChats);
   exportChatBtn.addEventListener("click", exportCurrentChat);
+  exportMdBtn.addEventListener("click", exportCurrentChatMarkdown);
+  Object.keys(mdChecks).forEach(function (k) { mdChecks[k].addEventListener("change", saveMdOpts); });
   shareChatBtn.addEventListener("click", shareCurrentChat);
   shareBtn.addEventListener("click", shareChats);
   importBtn.addEventListener("click", function () { importFile.value = ""; importFile.click(); });
