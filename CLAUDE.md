@@ -101,6 +101,15 @@ phone, so every change ships as a PR that is merged to `main`, which deploys.
   through `<img src="blob:...">` only, so a returned SVG's scripts can't run.
 - Model output is rendered with marked plus KaTeX and then sanitised with
   DOMPurify; raw HTML from the model is escaped to text. Keep it that way.
+- Every chat request is built by `chatRequestBody`: `reasoning.effort`
+  only when one was chosen for that model, `provider.sort` only when set,
+  top-level `cache_control` only for `anthropic/` models. Reasoning
+  streams as `delta.reasoning` and, for the same tokens,
+  `delta.reasoning_details`; `reasoningPiece` reads one or the other,
+  never both. It is shown live in the streaming bubble (`.thinking`,
+  plain text) and not stored: only `timing.think` is kept. A message's
+  markdown in the streaming bubble goes in its `.msg-body`, not in the
+  bubble itself, or the thinking line is wiped.
 - Chat history entries are only `user` and `assistant`. Errors are transient
   UI and must never be stored or sent to the API.
 - Android's share sheet refuses `application/json` files with "Permission
@@ -186,6 +195,8 @@ phone, so every change ships as a PR that is merged to `main`, which deploys.
 ## localStorage keys
 
 `orc_api_key`, `orc_model`, `orc_system_prompt`, `orc_filters`,
+`orc_effort` (`{ model id: reasoning effort }`), `orc_route` (provider
+sort: `throughput` or `latency`),
 `orc_chats` (index), `orc_store` (`idb` once chats are in IndexedDB),
 `orc_unsaved` (ids of chats whose last write the database refused) and
 `orc_chat_<id>` (messages, only before that move or where there is no

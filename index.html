@@ -192,6 +192,33 @@
   }
   .msg .katex { font-size: 1.05em; }
 
+  /* What the model is thinking, before and above its reply. Plain text only. */
+  .thinking {
+    margin: 0 0 8px;
+    border-left: 2px solid var(--border);
+    padding-left: 8px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .thinking > summary {
+    cursor: pointer;
+    list-style: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .thinking > summary::-webkit-details-marker { display: none; }
+  .thinking > summary::before { content: "\25b8  "; }
+  .thinking[open] > summary::before { content: "\25be  "; }
+  .thinking.live > summary { color: var(--accent); }
+  .msg-body > :first-child { margin-top: 0; }
+  .msg-body > p:last-of-type { margin-bottom: 0; }
+  .thinking-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin-top: 6px;
+    max-height: 40vh;
+    overflow-y: auto;
+  }
+
   .msg.assistant.streaming::after {
     content: "▍";
     color: var(--accent);
@@ -1222,11 +1249,26 @@
       </select>
       <div class="hint" id="model-refresh-hint">Models load automatically once a key is saved.</div>
       <div class="hint" id="model-info"></div>
+      <div id="effort-row" hidden>
+        <label for="effort-select">Thinking for this model</label>
+        <select id="effort-select"></select>
+        <div class="hint" id="effort-hint"></div>
+      </div>
       <div class="hint" id="aa-status"></div>
       <div class="model-links">
         <button type="button" class="link-btn" id="browse-open">Browse &amp; compare models</button>
         <button type="button" class="link-btn" id="reset-filters">Reset filters</button>
       </div>
+    </div>
+
+    <div class="field">
+      <label for="route-select">Provider choice</label>
+      <select id="route-select">
+        <option value="">Balanced (OpenRouter's default)</option>
+        <option value="throughput">Fastest writing</option>
+        <option value="latency">Quickest first word</option>
+      </select>
+      <div class="hint">Most models are served by several providers. OpenRouter normally weighs price, speed and reliability. The other two pick the fastest provider instead, which can cost more. They can't make the model itself think for less time.</div>
     </div>
 
     <div class="field">
@@ -1300,7 +1342,7 @@
   var OPENROUTER = "https://openrouter.ai/api/v1";
   // Shown in settings so it is plain which build a device is running. Keep
   // it equal to the number in sw.js's CACHE_NAME (a test checks this).
-  var APP_VERSION = 32;
+  var APP_VERSION = 33;
   var APP_TITLE = "OpenRouter Chat";
 
   /* ---------------- Storage: localStorage with in-memory fallback ---------------- */
@@ -1344,6 +1386,8 @@
     apiKey: "orc_api_key",
     model: "orc_model",
     systemPrompt: "orc_system_prompt",
+    effort: "orc_effort",     // { model id: reasoning effort } chosen in settings
+    route: "orc_route",       // provider sort: "", "throughput" or "latency"
     legacyHistory: "orc_history",
     chats: "orc_chats",
     currentChat: "orc_current_chat",
@@ -1856,6 +1900,7 @@
   var browseAttrib = document.getElementById("browse-attrib");
   var resetFiltersBtn = document.getElementById("reset-filters");
   var modelInfo = document.getElementById("model-info");
+  var routeSelect = document.getElementById("route-select");
   var modelSelect = document.getElementById("model-select");
   var systemPromptInput = document.getElementById("system-prompt");
   var saveSettingsBtn = document.getElementById("save-settings");
@@ -2096,6 +2141,7 @@
     if (m.timing && typeof m.timing.total === "number") bits.push("took " + (m.timing.total / 1000).toFixed(1) + "s");
     if (m.timing) {
       if (typeof m.timing.wait === "number" && m.timing.wait >= 0) bits.push((m.timing.wait / 1000).toFixed(1) + "s wait");
+      if (typeof m.timing.think === "number" && m.timing.think > 0) bits.push("thought " + formatSeconds(m.timing.think));
       var ct2 = m.usage && m.usage.completion_tokens;
       if (typeof ct2 === "number" && ct2 > 0 && typeof m.timing.gen === "number" && m.timing.gen > 0) {
         var tps = ct2 / (m.timing.gen / 1000);
@@ -3072,6 +3118,7 @@
     apiKeyInput.value = storageGet(KEYS.apiKey) || "";
     updateAAStatus();
     systemPromptInput.value = storageGet(KEYS.systemPrompt) || "";
+    routeSelect.value = storageGet(KEYS.route) || "";
     chosenModel = storageGet(KEYS.model) || "";
     updateModelLabel(chosenModel);
     syncFilterControls();
@@ -3087,6 +3134,16 @@
   function perMillion(v) {
     var n = parseFloat(v);
     return isFinite(n) && n >= 0 ? n * 1e6 : null;
+  }
+
+  // What the catalogue says about a model's thinking: which effort levels
+  // it takes (null: any; [] or absent: none can be chosen), whether it can
+  // be switched off, and its default.
+  function thinkingOf(r) {
+    if (!r || typeof r !== "object") return null;
+    var efforts = r.supported_efforts === null ? null
+      : Array.isArray(r.supported_efforts) ? r.supported_efforts.filter(function (e) { return typeof e === "string"; }) : [];
+    return { efforts: efforts, mandatory: r.mandatory === true, def: typeof r.default_effort === "string" ? r.default_effort : "" };
   }
 
   function normaliseModel(m) {
@@ -3111,6 +3168,7 @@
       vision: inputs.indexOf("image") !== -1,
       reasoning: params.indexOf("reasoning") !== -1 || params.indexOf("include_reasoning") !== -1,
       tools: params.indexOf("tools") !== -1,
+      thinking: thinkingOf(m.reasoning),
       created: typeof m.created === "number" ? m.created : null,
       context: (typeof m.context_length === "number" && m.context_length) || (typeof top.context_length === "number" && top.context_length) || null
     };
@@ -3178,11 +3236,64 @@
     return bits.join(" · ");
   }
 
+  /* ----- How much a model thinks -----
+     Some models think before they answer, and some let the effort be
+     chosen. The choice is kept per model (effort levels differ between
+     them) and sent as reasoning.effort; nothing is sent while it is left at
+     the model's default. */
+  var effortRow = document.getElementById("effort-row");
+  var effortSelect = document.getElementById("effort-select");
+  var effortHint = document.getElementById("effort-hint");
+  var EFFORT_ORDER = ["max", "xhigh", "high", "medium", "low", "minimal", "none"];
+  var EFFORT_NAMES = { max: "Maximum", xhigh: "Very high", high: "High", medium: "Medium", low: "Low", minimal: "Minimal", none: "Off (no thinking)" };
+
+  function savedEfforts() {
+    var e = readJson(KEYS.effort, {});
+    return e && typeof e === "object" && !Array.isArray(e) ? e : {};
+  }
+
+  function effortFor(modelId) {
+    var e = savedEfforts()[modelId];
+    return typeof e === "string" && EFFORT_ORDER.indexOf(e) !== -1 ? e : "";
+  }
+
+  function renderEffort(m) {
+    var t = m && m.thinking;
+    effortSelect.innerHTML = "";
+    if (!t) { effortRow.hidden = true; return; }
+    var choices = t.efforts === null ? ["high", "medium", "low", "minimal", "none"] : t.efforts.slice();
+    if (t.mandatory) choices = choices.filter(function (e) { return e !== "none"; });
+    choices = EFFORT_ORDER.filter(function (e) { return choices.indexOf(e) !== -1; });
+    effortRow.hidden = false;
+    if (!choices.length) {
+      effortSelect.hidden = true;
+      effortHint.textContent = t.mandatory
+        ? "This model always thinks before it answers, and doesn't let you choose how much. Long waits before the first word are that thinking; the reply shows it as it happens."
+        : "This model decides for itself how much to think.";
+      return;
+    }
+    effortSelect.hidden = false;
+    var def = document.createElement("option");
+    def.value = "";
+    def.textContent = "Model's default" + (t.def && EFFORT_NAMES[t.def] ? " (" + EFFORT_NAMES[t.def].toLowerCase() + ")" : "");
+    effortSelect.appendChild(def);
+    choices.forEach(function (e) {
+      var o = document.createElement("option");
+      o.value = e;
+      o.textContent = EFFORT_NAMES[e];
+      effortSelect.appendChild(o);
+    });
+    var saved = effortFor(m.id);
+    effortSelect.value = choices.indexOf(saved) !== -1 ? saved : "";
+    effortHint.textContent = "Less thinking means a quicker first word, and usually a less careful reply.";
+  }
+
   function updateModelInfo() {
     var id = modelSelect.value || chosenModel;
     var m = null;
     for (var i = 0; i < allModels.length; i++) if (allModels[i].id === id) { m = allModels[i]; break; }
     modelInfo.textContent = m ? describeModel(m) : "";
+    renderEffort(m);
     if (m && m.imageGen && !(m.id in imagePrices)) loadImagePrice(m.id, updateModelInfo);
   }
 
@@ -3361,6 +3472,13 @@
     if (key) storageSet(KEYS.apiKey, key); else storageRemove(KEYS.apiKey);
     if (model) storageSet(KEYS.model, model); else storageRemove(KEYS.model);
     if (sys) storageSet(KEYS.systemPrompt, sys); else storageRemove(KEYS.systemPrompt);
+    if (routeSelect.value) storageSet(KEYS.route, routeSelect.value); else storageRemove(KEYS.route);
+    // The thinking choice belongs to the model it was shown for.
+    if (model && !effortRow.hidden && !effortSelect.hidden) {
+      var efforts = savedEfforts();
+      if (effortSelect.value) efforts[model] = effortSelect.value; else delete efforts[model];
+      if (Object.keys(efforts).length) storageSet(KEYS.effort, JSON.stringify(efforts)); else storageRemove(KEYS.effort);
+    }
 
     chosenModel = model;
     updateModelLabel(model);
@@ -4161,6 +4279,55 @@
     if (versions.length > 1) { entry.versions = versions; entry.v = at; }
   }
 
+  // What is sent for a chat reply, besides the messages.
+  function chatRequestBody(model, messages, chatId) {
+    var body = {
+      model: model,
+      messages: messages,
+      stream: true,
+      usage: { include: true },
+      // The provider OpenRouter keeps a chat on, so its cache of the
+      // earlier turns is reused; it also groups the chat in the logs.
+      session_id: chatId
+    };
+    var effort = effortFor(model);
+    if (effort) body.reasoning = { effort: effort };
+    var route = storageGet(KEYS.route);
+    if (route === "throughput" || route === "latency") body.provider = { sort: route };
+    // Claude models cache the conversation only when asked. A cached prefix
+    // is read faster and at a tenth of the price; writing it costs a
+    // quarter more, and it lasts five minutes between turns.
+    if (/^~?anthropic\//.test(model)) body.cache_control = { type: "ephemeral" };
+    return body;
+  }
+
+  // Reasoning arrives as delta.reasoning and, for the same tokens, as
+  // delta.reasoning_details. Read the plain field when there is one, so
+  // nothing is shown twice; otherwise the readable parts of the details.
+  function reasoningPiece(delta) {
+    if (!delta) return "";
+    if (typeof delta.reasoning === "string") return delta.reasoning;
+    if (Array.isArray(delta.reasoning_details)) {
+      return delta.reasoning_details.map(function (d) {
+        if (!d) return "";
+        if (d.type === "reasoning.text" && typeof d.text === "string") return d.text;
+        if (d.type === "reasoning.summary" && typeof d.summary === "string") return d.summary;
+        return "";
+      }).join("");
+    }
+    return "";
+  }
+
+  function formatSeconds(ms) {
+    var sec = Math.max(0, Math.round(ms / 1000));
+    return sec < 60 ? sec + "s" : Math.floor(sec / 60) + "m " + (sec % 60) + "s";
+  }
+
+  function countWords(text) {
+    var m = text.match(/\S+/g);
+    return m ? m.length : 0;
+  }
+
   async function sendMessage(retrying, redo) {
     if (isStreaming || !chatReady()) return;
 
@@ -4239,11 +4406,27 @@
     userAbort.signal.addEventListener("abort", function () { if (attemptAbort) attemptAbort.abort(); });
 
     var assistantEl = appendMessageEl({ role: "assistant", content: "" });
-    if (base) { assistantEl.innerHTML = renderMarkdown(base); decorateCodeBlocks(assistantEl); }
     assistantEl.classList.add("streaming");
+    // While nothing has been written: what the model is doing, how long
+    // for, and (tap to open) what it is thinking. Plain text, never markup.
+    var thinkingEl = document.createElement("details");
+    thinkingEl.className = "thinking live";
+    var thinkingSummary = document.createElement("summary");
+    var thinkingBody = document.createElement("div");
+    thinkingBody.className = "thinking-body";
+    thinkingEl.appendChild(thinkingSummary);
+    thinkingEl.appendChild(thinkingBody);
+    var bodyEl = document.createElement("div");
+    bodyEl.className = "msg-body";
+    assistantEl.appendChild(thinkingEl);
+    assistantEl.appendChild(bodyEl);
+    if (base) { bodyEl.innerHTML = renderMarkdown(base); decorateCodeBlocks(bodyEl); }
     scrollToBottom(true);
 
     var fullText = "";   // what this request has produced; a continuation is shown and stored after `base`
+    var reasoning = "";  // what the model thought before writing; shown, not stored
+    var tThinkStart = null;
+    var tThinkEnd = null;
     var usage = null;
     var tStart = performance.now();
     var tFirst = null;
@@ -4255,6 +4438,7 @@
     var resumedAt = 0;
     var stallTimer = null;
     var reconnects = 0;
+    var finishReason = null;
 
     // Full markdown + KaTeX on every token is too heavy for long replies,
     // so during streaming re-render at most every 100 ms.
@@ -4262,15 +4446,44 @@
       if (renderTimer) return;
       renderTimer = setTimeout(function () {
         renderTimer = null;
-        assistantEl.innerHTML = renderMarkdown(base + fullText);
-        decorateCodeBlocks(assistantEl);
+        if (fullText || !reasoning) {
+          bodyEl.innerHTML = renderMarkdown(base + fullText);
+          decorateCodeBlocks(bodyEl);
+        }
+        if (thinkingBody.textContent.length !== reasoning.length) thinkingBody.textContent = reasoning;
+        updateThinking();
         scrollToBottom(false);
       }, 100);
     }
 
+    // The status line: waiting, then thinking, then (once the reply starts)
+    // how long it thought. Gone if the model wrote straight away.
+    function updateThinking() {
+      var now = performance.now();
+      if (fullText) {
+        thinkingEl.classList.remove("live");
+        if (!reasoning && tThinkStart === null) { thinkingEl.hidden = true; return; }
+        thinkingSummary.textContent = "Thought for " + formatSeconds((tThinkEnd || now) - (tThinkStart || tStart)) +
+          (reasoning ? " \u00b7 " + countWords(reasoning).toLocaleString() + " words" : "");
+        return;
+      }
+      thinkingEl.hidden = false;
+      thinkingEl.classList.add("live");
+      if (reasoning) {
+        thinkingSummary.textContent = "Thinking\u2026 " + formatSeconds(now - tThinkStart) + " \u00b7 " + countWords(reasoning).toLocaleString() + " words";
+      } else {
+        thinkingSummary.textContent = "Waiting for the model\u2026 " + formatSeconds(now - tStart) +
+          (now - tStart > 15000 ? ". It may be thinking without showing it." : "");
+      }
+    }
+    var statusTimer = setInterval(updateThinking, 1000);
+    updateThinking();
+
     function timing() {
       if (tFirst === null) return null;
-      return { wait: Math.round(tFirst - tStart), gen: Math.round(tLast - tFirst) };
+      var t = { wait: Math.round(tFirst - tStart), gen: Math.round(tLast - tFirst) };
+      if (tThinkStart !== null) t.think = Math.round((tThinkEnd !== null ? tThinkEnd : tLast) - tThinkStart);
+      return t;
     }
 
     function finish(entry) {
@@ -4322,6 +4535,10 @@
 
     async function streamOnce() {
       fullText = "";
+      reasoning = "";
+      tThinkStart = null;
+      tThinkEnd = null;
+      thinkingBody.textContent = "";
       usage = null;
       tStart = performance.now();
       tFirst = null;
@@ -4329,6 +4546,7 @@
       servedModel = null;
       servedProvider = null;
       lastActivity = tStart;
+      finishReason = null;
       attemptAbort = new AbortController();
 
       var res = await fetch(OPENROUTER + "/chat/completions", {
@@ -4338,14 +4556,7 @@
           "Authorization": "Bearer " + key,
           "X-Title": APP_TITLE
         },
-        body: JSON.stringify({
-          model: model,
-          messages: apiMessages,
-          stream: true,
-          usage: { include: true },
-          // Groups this chat's requests in OpenRouter's logs and Broadcast traces.
-          session_id: sendChatId
-        }),
+        body: JSON.stringify(chatRequestBody(model, apiMessages, sendChatId)),
         signal: attemptAbort.signal
       });
 
@@ -4382,20 +4593,36 @@
             throw serverError(json.error.message || "Model returned an error");
           }
           var choice = json.choices && json.choices[0];
-          var piece = choice && choice.delta && choice.delta.content;
-          if (piece) {
+          var delta = choice && choice.delta;
+          var thought = reasoningPiece(delta);
+          var piece = delta && delta.content;
+          if (thought || piece) {
             tLast = performance.now();
             if (tFirst === null) tFirst = tLast;
+          }
+          if (thought && !fullText) {
+            if (tThinkStart === null) tThinkStart = tLast;
+            reasoning += thought;
+            queueRender();
+          }
+          if (piece) {
+            if (!fullText && tThinkStart !== null) tThinkEnd = tLast;
             fullText += piece;
             queueRender();
           }
+          if (choice && choice.finish_reason) finishReason = choice.finish_reason;
           if (json.usage) usage = json.usage;
           if (typeof json.model === "string" && json.model) servedModel = json.model;
           if (typeof json.provider === "string" && json.provider) servedProvider = json.provider;
         }
       }
 
-      if (!fullText) throw serverError("The model returned an empty response");
+      if (!fullText) {
+        if (!reasoning) throw serverError("The model returned an empty response");
+        throw serverError(finishReason === "length"
+          ? "The model ran out of output tokens while thinking, and wrote no reply"
+          : "The model thought for " + formatSeconds(tLast - tThinkStart) + " but wrote no reply");
+      }
     }
 
     function stoppedEmpty() {
@@ -4420,7 +4647,8 @@
           if (dropped && !fullText && reconnects < MAX_RECONNECTS) {
             reconnects++;
             assistantEl.classList.add("generating");
-            assistantEl.textContent = "Connection lost. Reconnecting…";
+            thinkingEl.hidden = true;
+            bodyEl.textContent = "Connection lost. Reconnecting…";
             try {
               await waitForForeground(userAbort.signal);
               await pause(500 * reconnects, userAbort.signal);
@@ -4429,7 +4657,7 @@
               break;
             }
             assistantEl.classList.remove("generating");
-            assistantEl.innerHTML = base ? renderMarkdown(base) : "";
+            bodyEl.innerHTML = base ? renderMarkdown(base) : "";
             continue;
           }
 
@@ -4452,6 +4680,7 @@
         }
       }
     } finally {
+      clearInterval(statusTimer);
       document.removeEventListener("visibilitychange", onVisibility);
       stopStallWatch();
       currentAbort = null;
