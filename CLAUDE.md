@@ -208,7 +208,8 @@ bookkeeping: cursor, time of the last full pull, per-chat synced stamps,
 the account revision last seen per chat, pending deletes and the
 revisions they were aimed at, last synced
 profiles and deleted profile ids, key-sync flags and fingerprint) and
-`orc_cloud_kek` (the password-derived encrypting key, removed on sign-out).
+`orc_cloud_kek` (the password-derived encrypting key, removed on sign-out)
+and `orc_md_opts` (Markdown export choices: `noUser`, `pages`, `noNames`).
 Legacy keys cleaned up on load:
 `orc_history` (migrated into a chat) and `orc_aa_key`, `orc_aa_cache`,
 `orc_aa_attempt` (from the abandoned per-device Artificial Analysis key).
