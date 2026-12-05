@@ -1354,7 +1354,14 @@ check("markdown: pages with names use subheadings", mdText === "# Bulk chat 5\n\
 await page.reload({ waitUntil: "load" });
 await page.click("#open-settings");
 check("markdown: choices are remembered", !(await page.$eval("#md-no-user", c => c.checked)) && (await page.$eval("#md-pages", c => c.checked)) && !(await page.$eval("#md-no-names", c => c.checked)));
+// If the choices can't be saved (storage full), export still follows the boxes.
+await page.evaluate(() => { window.__realSetItem = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === "orc_md_opts") throw new DOMException("full", "QuotaExceededError"); return window.__realSetItem.call(this, k, v); }; });
+await page.check("#md-no-user");
+[mdName, mdText] = await mdDownload();
+check("markdown: export follows the boxes even when the choices couldn't be saved", !mdText.includes("start a story") && mdText.includes("## Page 1 · m/one"), mdText);
+await page.evaluate(() => { Storage.prototype.setItem = window.__realSetItem; });
 await page.uncheck("#md-pages");
+await page.uncheck("#md-no-user");
 await page.check("#md-no-user");
 await page.evaluate((v) => window.__chatSet("bulk5", v), JSON.stringify([{ role: "user", content: "only me" }]));
 await page.reload({ waitUntil: "load" });

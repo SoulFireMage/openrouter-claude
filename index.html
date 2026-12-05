@@ -2706,10 +2706,16 @@
     Object.keys(mdChecks).forEach(function (k) { mdChecks[k].checked = o[k]; });
   }
 
-  function saveMdOpts() {
+  // What the boxes show now. Export goes by this, not the saved copy,
+  // which is stale if saving the choices failed (storage full).
+  function currentMdOpts() {
     var o = {};
     Object.keys(mdChecks).forEach(function (k) { o[k] = mdChecks[k].checked; });
-    storageSet(KEYS.mdOpts, JSON.stringify(o));
+    return o;
+  }
+
+  function saveMdOpts() {
+    storageSet(KEYS.mdOpts, JSON.stringify(currentMdOpts()));
   }
 
   function downloadText(text, fileName, type) {
@@ -2727,7 +2733,7 @@
   function exportCurrentChatMarkdown() {
     if (!currentChatExportable()) return;
     var meta = chatMeta(currentChatId);
-    var opts = readMdOpts();
+    var opts = currentMdOpts();
     var text = chatAsMarkdown(currentChatId, opts);
     if (!text) { setChatExportStatus("Nothing to export: this chat has no replies yet.", true); return; }
     downloadText(text, exportFileName(meta.title).replace(/\.json$/, ".md"), "text/markdown;charset=utf-8");
