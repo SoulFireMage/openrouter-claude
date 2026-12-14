@@ -2981,6 +2981,46 @@ await page.waitForFunction(() => document.querySelectorAll(".msg.assistant .meta
 check("cache: saved replies show it after a reload", (await page.$$eval(".msg.assistant .meta", ms => ms[1].textContent)).includes("2,300 cached (92%)"));
 await putDevice(dev({}));
 
+// ---------- Web search switch ----------
+await putDevice(dev({}));
+await page.waitForFunction(() => !document.getElementById("composer").disabled);
+const lastSent = () => page.evaluate(() => window.__requests[window.__requests.length - 1]);
+const footerNow = () => page.$$eval(".msg.assistant .meta", ms => ms[ms.length - 1].textContent);
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "no web" }));
+await send("off by default");
+await idle();
+let wreq = await lastSent();
+check("web: off by default, no tools are sent", !("tools" in wreq) && !("max_tool_calls" in wreq), JSON.stringify(Object.keys(wreq)));
+await openSettings();
+check("web: the switch starts off", !(await page.$eval("#web-toggle", e => e.checked)));
+await page.check("#web-toggle");
+await page.click("#save-settings");
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "found it", usage: { server_tool_use_details: { web_search_requests: 2, tool_calls_requested: 3, tool_calls_executed: 3 } } }));
+await send("what happened today?");
+await idle();
+wreq = await lastSent();
+check("web: on, the search and page tools are sent with caps", JSON.stringify(wreq.tools.map(t => t.type)) === JSON.stringify(["openrouter:web_search", "openrouter:web_fetch"]) && wreq.tools[0].parameters.max_uses === 3 && wreq.tools[1].parameters.max_uses === 3 && wreq.max_tool_calls === 6, JSON.stringify([wreq.tools, wreq.max_tool_calls]));
+check("web: the footer says how often it searched and read", (await footerNow()).includes("searched the web 2 times, read 1 page"), await footerNow());
+check("web: the choice is kept", (await page.evaluate(() => localStorage.getItem("orc_web"))) === "1");
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "plain", usage: { server_tool_use_details: { web_search_requests: 1 } } }));
+await send("once");
+await idle();
+check("web: a single search reads naturally", (await footerNow()).includes("searched the web once") && !(await footerNow()).includes("read"), await footerNow());
+// A model the catalogue says can't use tools: nothing is sent, and settings say so.
+await openSettings();
+await page.click("#reset-filters");
+await page.waitForFunction(() => [...document.querySelectorAll("#model-select option")].some(o => o.value === "meta-llama/llama-3-8b:free"));
+await page.selectOption("#model-select", "meta-llama/llama-3-8b:free");
+check("web: settings say when the chosen model can't use it", (await page.textContent("#web-hint")).includes("can't use tools"), await page.textContent("#web-hint"));
+await page.click("#save-settings");
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "llama" }));
+await send("no tools here");
+await idle();
+wreq = await lastSent();
+check("web: no tools are sent to a model that can't use them", wreq.model === "meta-llama/llama-3-8b:free" && !("tools" in wreq), JSON.stringify(Object.keys(wreq)));
+await page.evaluate(() => { localStorage.removeItem("orc_web"); localStorage.setItem("orc_model", "anthropic/claude-sonnet-4"); });
+await putDevice(dev({}));
+
 check("no page errors", errors.length === 0, JSON.stringify(errors));
 console.log(JSON.stringify(results, null, 2));
 await browser.close();

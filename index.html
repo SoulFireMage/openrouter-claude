@@ -1068,6 +1068,8 @@
   #settings-panel #cloud-key-row[hidden] { display: none; }
   #md-box { margin-top: 14px; }
   #md-box .checks { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+  #settings-panel #web-row { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 14px; color: var(--text); }
+  #settings-panel #web-row input { width: auto; margin: 3px 0 0; padding: 0; flex: none; }
   #settings-panel #md-box .checks label { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 13px; color: var(--text); }
   #settings-panel #md-box .checks input { width: auto; margin: 2px 0 0; padding: 0; flex: none; }
 
@@ -1276,6 +1278,11 @@
     </div>
 
     <div class="field">
+      <label id="web-row"><input type="checkbox" id="web-toggle"> <span>Let the model search the web and read pages</span></label>
+      <div class="hint" id="web-hint">OpenRouter runs the searches for the model, which decides when it needs one. Each search costs about $0.007, and reading what it finds costs ordinary tokens. A reply may search up to 3 times and read up to 3 pages. The footer says how often it did.</div>
+    </div>
+
+    <div class="field">
       <label for="system-prompt">System prompt (optional)</label>
       <textarea id="system-prompt" rows="2" placeholder="e.g. Be concise."></textarea>
     </div>
@@ -1404,6 +1411,7 @@
     systemPrompt: "orc_system_prompt",
     effort: "orc_effort",     // { model id: reasoning effort } chosen in settings
     route: "orc_route",       // provider sort: "", "throughput" or "latency"
+    web: "orc_web",           // "1" while models may search the web and read pages
     legacyHistory: "orc_history",
     chats: "orc_chats",
     currentChat: "orc_current_chat",
@@ -1918,6 +1926,9 @@
   var resetFiltersBtn = document.getElementById("reset-filters");
   var modelInfo = document.getElementById("model-info");
   var routeSelect = document.getElementById("route-select");
+  var webToggle = document.getElementById("web-toggle");
+  var webHint = document.getElementById("web-hint");
+  var WEB_HINT = webHint.textContent;
   var modelSelect = document.getElementById("model-select");
   var systemPromptInput = document.getElementById("system-prompt");
   var saveSettingsBtn = document.getElementById("save-settings");
@@ -2163,6 +2174,21 @@
     return parts.join(", ");
   }
 
+  // How often the model went to the web, from usage.server_tool_use_details.
+  // Searches are counted directly; pages read are the other server tool
+  // calls (a provider's own search may report searches only).
+  function webNote(usage) {
+    var d = usage && usage.server_tool_use_details;
+    if (!d || typeof d !== "object") return "";
+    var searches = typeof d.web_search_requests === "number" ? d.web_search_requests : 0;
+    var calls = typeof d.tool_calls_executed === "number" ? d.tool_calls_executed : 0;
+    var pages = Math.max(0, calls - searches);
+    var parts = [];
+    if (searches > 0) parts.push("searched the web " + (searches === 1 ? "once" : searches + " times"));
+    if (pages > 0) parts.push("read " + pages + (pages === 1 ? " page" : " pages"));
+    return parts.join(", ");
+  }
+
   function formatMeta(m) {
     var bits = [];
     // m.model is what OpenRouter reported as serving the reply; m.requested
@@ -2174,6 +2200,8 @@
       if (!m.images && typeof pt === "number" && typeof ct === "number") bits.push(pt + "→" + ct + " tokens");
       var cacheBit = cacheNote(m.usage);
       if (cacheBit) bits.push(cacheBit);
+      var webBit = webNote(m.usage);
+      if (webBit) bits.push(webBit);
       if (typeof m.usage.cost === "number") bits.push("$" + m.usage.cost.toFixed(4));
     }
     if (m.images && m.images.length) bits.push(m.images.length + (m.images.length === 1 ? " image" : " images") + (m.refined ? ", refined from the last one" : ""));
@@ -3243,6 +3271,7 @@
     updateAAStatus();
     systemPromptInput.value = storageGet(KEYS.systemPrompt) || "";
     routeSelect.value = storageGet(KEYS.route) || "";
+    webToggle.checked = storageGet(KEYS.web) === "1";
     effortShownFor = null;
     chosenModel = storageGet(KEYS.model) || "";
     updateModelLabel(chosenModel);
@@ -3427,6 +3456,9 @@
     for (var i = 0; i < allModels.length; i++) if (allModels[i].id === id) { m = allModels[i]; break; }
     modelInfo.textContent = m ? describeModel(m) : "";
     renderEffort(m);
+    webHint.textContent = m && !m.imageGen && !m.tools
+      ? WEB_HINT + " This model can't use tools, so it won't search even with this on."
+      : WEB_HINT;
     if (m && m.imageGen && !(m.id in imagePrices)) loadImagePrice(m.id, updateModelInfo);
   }
 
@@ -3606,6 +3638,7 @@
     if (model) storageSet(KEYS.model, model); else storageRemove(KEYS.model);
     if (sys) storageSet(KEYS.systemPrompt, sys); else storageRemove(KEYS.systemPrompt);
     if (routeSelect.value) storageSet(KEYS.route, routeSelect.value); else storageRemove(KEYS.route);
+    if (webToggle.checked) storageSet(KEYS.web, "1"); else storageRemove(KEYS.web);
     // The thinking choice belongs to the model it was shown for.
     if (model && !effortRow.hidden && !effortSelect.hidden) {
       var efforts = savedEfforts();
@@ -4412,6 +4445,16 @@
     if (versions.length > 1) { entry.versions = versions; entry.v = at; }
   }
 
+  var WEB_MAX_SEARCHES = 3;
+  var WEB_MAX_FETCHES = 3;
+
+  // False only when the loaded catalogue says the model takes no tools;
+  // an unknown model (catalogue not loaded yet) is given the benefit.
+  function modelCanUseTools(id) {
+    for (var i = 0; i < allModels.length; i++) if (allModels[i].id === id) return !!allModels[i].tools;
+    return true;
+  }
+
   // What is sent for a chat reply, besides the messages.
   function chatRequestBody(model, messages, chatId) {
     var body = {
@@ -4427,6 +4470,16 @@
     if (effort) body.reasoning = { effort: effort };
     var route = storageGet(KEYS.route);
     if (route === "throughput" || route === "latency") body.provider = { sort: route };
+    // Web search and page reading, run by OpenRouter when the model asks.
+    // Left off for a model the catalogue says can't use tools, which would
+    // otherwise refuse the request. Capped so one reply can't run up a bill.
+    if (storageGet(KEYS.web) === "1" && modelCanUseTools(model)) {
+      body.tools = [
+        { type: "openrouter:web_search", parameters: { max_uses: WEB_MAX_SEARCHES, max_results: 5 } },
+        { type: "openrouter:web_fetch", parameters: { max_uses: WEB_MAX_FETCHES, max_content_tokens: 20000 } }
+      ];
+      body.max_tool_calls = WEB_MAX_SEARCHES + WEB_MAX_FETCHES;
+    }
     // Claude models cache the conversation only when asked. A cached prefix
     // is read faster and at a tenth of the price; writing it costs a
     // quarter more, and it lasts five minutes between turns.
@@ -4572,6 +4625,7 @@
     var stallTimer = null;
     var reconnects = 0;
     var finishReason = null;
+    var webOn = storageGet(KEYS.web) === "1" && modelCanUseTools(model);
 
     // Full markdown + KaTeX on every token is too heavy for long replies,
     // so during streaming re-render at most every 100 ms.
@@ -4608,7 +4662,7 @@
         thinkingSummary.textContent = "Thinking\u2026 " + formatSeconds(now - tThinkStart) + " \u00b7 " + countWords(reasoning).toLocaleString() + " words";
       } else {
         thinkingSummary.textContent = "Waiting for the model\u2026 " + formatSeconds(now - tStart) +
-          (now - tStart > 15000 ? ". It may be thinking without showing it." : "");
+          (now - tStart > 15000 ? (webOn ? ". It may be thinking or searching the web." : ". It may be thinking without showing it.") : "");
       }
     }
     var statusTimer = setInterval(updateThinking, 1000);

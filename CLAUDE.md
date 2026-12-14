@@ -103,6 +103,9 @@ phone, so every change ships as a PR that is merged to `main`, which deploys.
   DOMPurify; raw HTML from the model is escaped to text. Keep it that way.
 - Every chat request is built by `chatRequestBody`: `reasoning.effort`
   only when one was chosen for that model, `provider.sort` only when set,
+  `tools` (`openrouter:web_search` and `openrouter:web_fetch`, capped,
+  with `max_tool_calls`) only when `orc_web` is on and the catalogue
+  doesn't say the model lacks tool support (`modelCanUseTools`), and
   top-level `cache_control` only for `anthropic/` models (5-minute
   lifetime; the footer's cache figures, from
   `usage.prompt_tokens_details` via `cacheNote`, show whether it pays). Reasoning
@@ -198,7 +201,7 @@ phone, so every change ships as a PR that is merged to `main`, which deploys.
 
 `orc_api_key`, `orc_model`, `orc_system_prompt`, `orc_filters`,
 `orc_effort` (`{ model id: reasoning effort }`), `orc_route` (provider
-sort: `throughput` or `latency`),
+sort: `throughput` or `latency`), `orc_web` (`1` while web search is on),
 `orc_chats` (index), `orc_store` (`idb` once chats are in IndexedDB),
 `orc_unsaved` (ids of chats whose last write the database refused) and
 `orc_chat_<id>` (messages, only before that move or where there is no
