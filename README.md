@@ -138,6 +138,19 @@ just static files.
 - Per-reply footer showing the model and provider that served it, token
   counts and cost as reported by OpenRouter, time to first token, and
   generation speed in tokens per second.
+- **Web search, if you switch it on.** In settings, *Let the model search
+  the web and read pages* gives the model OpenRouter's web search and page
+  reading tools; the model decides when it needs them and OpenRouter runs
+  them, through Exa. Off by default. Each search costs about $0.007 and
+  each page about $0.001, plus the tokens of what it reads; a reply may
+  search up to 3 times and read up to 3 pages. The footer gives the
+  searches and web tool calls as OpenRouter reports them. Models that can't use tools are left
+  out, and settings say so.
+- **Prompt cache in the footer.** When the provider reports it, a reply's
+  footer says how much of the prompt was read from its cache ("9,800 cached
+  (94%)") and how much was written to it. Replies saved earlier show it too.
+  Steady "written" with no "cached" on a long chat means the cache is
+  expiring between turns.
 - Image generation: pick an image model (filter by "Image generation") and
   the composer switches to image mode. A row above the message box offers the
   shapes, sizes, quality levels and image counts that model supports. Replies
