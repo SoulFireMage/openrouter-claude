@@ -285,7 +285,7 @@ const fakeFetch = () => {
         : { content: "", reasoning: w, reasoning_details: [{ type: "reasoning.text", text: w }] } }] }));
     words.forEach(w => events.push({ model: served, provider: "MockProvider", choices: [{ delta: { content: w } }] }));
     if (sc.kind === "midstream-error") events.push({ error: { message: sc.message } });
-    else if (sc.kind !== "drop-mid") events.push({ choices: [{ delta: {}, finish_reason: sc.finishReason || "stop" }], usage: { prompt_tokens: 12, completion_tokens: thoughts.length + words.length, cost: 0.00042 } });
+    else if (sc.kind !== "drop-mid") events.push({ choices: [{ delta: {}, finish_reason: sc.finishReason || "stop" }], usage: { prompt_tokens: 12, completion_tokens: thoughts.length + words.length, cost: 0.00042, ...(sc.usage || {}) } });
     const body = sse(events, sc.delayMs || 0, opts.signal, sc.kind === "drop-mid");
     return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
   };
@@ -2958,6 +2958,27 @@ await idle();
 sreq = await lastReqNow();
 check("speed: another model gets no effort, and no caching unless it is Claude", sreq.model === "openai/gpt-4o-mini" && !("reasoning" in sreq) && !("provider" in sreq) && !("cache_control" in sreq), JSON.stringify(Object.keys(sreq)));
 await page.evaluate(() => { localStorage.setItem("orc_model", "anthropic/claude-sonnet-4"); localStorage.removeItem("orc_effort"); });
+await putDevice(dev({}));
+
+// ---------- Prompt cache shown in the footer ----------
+await putDevice(dev({}));
+await page.waitForFunction(() => !document.getElementById("composer").disabled);
+const lastMetaText = () => page.$$eval(".msg.assistant .meta", ms => ms[ms.length - 1].textContent);
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "first", usage: { prompt_tokens: 2400, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 2300 } } }));
+await send("cache me");
+await idle();
+check("cache: tokens written to the cache are shown", (await lastMetaText()).includes("2,300 written to cache") && !(await lastMetaText()).includes("cached ("), await lastMetaText());
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "second", usage: { prompt_tokens: 2500, prompt_tokens_details: { cached_tokens: 2300, cache_write_tokens: 150 } } }));
+await send("again");
+await idle();
+check("cache: tokens read from the cache are shown with their share", (await lastMetaText()).includes("2,300 cached (92%), 150 written to cache"), await lastMetaText());
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "third", usage: { prompt_tokens: 40, prompt_tokens_details: { cached_tokens: 0 } } }));
+await send("short");
+await idle();
+check("cache: nothing is shown when nothing was cached", !/cache/.test(await lastMetaText()), await lastMetaText());
+await page.reload({ waitUntil: "load" });
+await page.waitForFunction(() => document.querySelectorAll(".msg.assistant .meta").length === 3);
+check("cache: saved replies show it after a reload", (await page.$$eval(".msg.assistant .meta", ms => ms[1].textContent)).includes("2,300 cached (92%)"));
 await putDevice(dev({}));
 
 check("no page errors", errors.length === 0, JSON.stringify(errors));

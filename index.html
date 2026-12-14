@@ -1358,7 +1358,7 @@
   var OPENROUTER = "https://openrouter.ai/api/v1";
   // Shown in settings so it is plain which build a device is running. Keep
   // it equal to the number in sw.js's CACHE_NAME (a test checks this).
-  var APP_VERSION = 34;
+  var APP_VERSION = 35;
   var APP_TITLE = "OpenRouter Chat";
 
   /* ---------------- Storage: localStorage with in-memory fallback ---------------- */
@@ -2145,6 +2145,24 @@
     }
   }
 
+  // How much of the prompt the provider read from its cache, and how much
+  // it wrote to it, as OpenRouter reports in usage.prompt_tokens_details.
+  // Replies saved before this was shown carry the same numbers, so they
+  // show it too. Nothing is shown when the provider reported neither.
+  function cacheNote(usage) {
+    var d = usage && usage.prompt_tokens_details;
+    if (!d || typeof d !== "object") return "";
+    var read = typeof d.cached_tokens === "number" ? d.cached_tokens : 0;
+    var wrote = typeof d.cache_write_tokens === "number" ? d.cache_write_tokens : 0;
+    var parts = [];
+    if (read > 0) {
+      var pt = usage.prompt_tokens;
+      parts.push(read.toLocaleString() + " cached" + (typeof pt === "number" && pt > 0 ? " (" + Math.round(read * 100 / pt) + "%)" : ""));
+    }
+    if (wrote > 0) parts.push(wrote.toLocaleString() + " written to cache");
+    return parts.join(", ");
+  }
+
   function formatMeta(m) {
     var bits = [];
     // m.model is what OpenRouter reported as serving the reply; m.requested
@@ -2154,6 +2172,8 @@
     if (m.usage) {
       var pt = m.usage.prompt_tokens, ct = m.usage.completion_tokens;
       if (!m.images && typeof pt === "number" && typeof ct === "number") bits.push(pt + "→" + ct + " tokens");
+      var cacheBit = cacheNote(m.usage);
+      if (cacheBit) bits.push(cacheBit);
       if (typeof m.usage.cost === "number") bits.push("$" + m.usage.cost.toFixed(4));
     }
     if (m.images && m.images.length) bits.push(m.images.length + (m.images.length === 1 ? " image" : " images") + (m.refined ? ", refined from the last one" : ""));

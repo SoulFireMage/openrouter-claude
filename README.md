@@ -138,6 +138,11 @@ just static files.
 - Per-reply footer showing the model and provider that served it, token
   counts and cost as reported by OpenRouter, time to first token, and
   generation speed in tokens per second.
+- **Prompt cache in the footer.** When the provider reports it, a reply's
+  footer says how much of the prompt was read from its cache ("9,800 cached
+  (94%)") and how much was written to it. Replies saved earlier show it too.
+  Steady "written" with no "cached" on a long chat means the cache is
+  expiring between turns.
 - Image generation: pick an image model (filter by "Image generation") and
   the composer switches to image mode. A row above the message box offers the
   shapes, sizes, quality levels and image counts that model supports. Replies

@@ -103,7 +103,9 @@ phone, so every change ships as a PR that is merged to `main`, which deploys.
   DOMPurify; raw HTML from the model is escaped to text. Keep it that way.
 - Every chat request is built by `chatRequestBody`: `reasoning.effort`
   only when one was chosen for that model, `provider.sort` only when set,
-  top-level `cache_control` only for `anthropic/` models. Reasoning
+  top-level `cache_control` only for `anthropic/` models (5-minute
+  lifetime; the footer's cache figures, from
+  `usage.prompt_tokens_details` via `cacheNote`, show whether it pays). Reasoning
   streams as `delta.reasoning` and, for the same tokens,
   `delta.reasoning_details`; `reasoningPiece` reads one or the other,
   never both. It is shown live in the streaming bubble (`.thinking`,
