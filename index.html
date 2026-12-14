@@ -1279,7 +1279,7 @@
 
     <div class="field">
       <label id="web-row"><input type="checkbox" id="web-toggle"> <span>Let the model search the web and read pages</span></label>
-      <div class="hint" id="web-hint">OpenRouter runs the searches for the model, which decides when it needs one. Each search costs about $0.007, and reading what it finds costs ordinary tokens. A reply may search up to 3 times and read up to 3 pages. The footer says how often it did.</div>
+      <div class="hint" id="web-hint">OpenRouter runs the searches for the model, which decides when it needs one. Searches go through Exa at about $0.007 each, a page read about $0.001, and reading what it finds costs ordinary tokens. A reply may search up to 3 times and read up to 3 pages. The footer says how often it did.</div>
     </div>
 
     <div class="field">
@@ -2174,19 +2174,21 @@
     return parts.join(", ");
   }
 
-  // How often the model went to the web, from usage.server_tool_use_details.
-  // Searches are counted directly; pages read are the other server tool
-  // calls (a provider's own search may report searches only).
+  // How often the model went to the web, from usage.server_tool_use_details,
+  // as reported: searches, and OpenRouter-run tool calls (which include its
+  // own searches and the pages it read). The two overlap in ways the
+  // numbers alone don't show, so neither is derived from the other.
   function webNote(usage) {
     var d = usage && usage.server_tool_use_details;
     if (!d || typeof d !== "object") return "";
     var searches = typeof d.web_search_requests === "number" ? d.web_search_requests : 0;
     var calls = typeof d.tool_calls_executed === "number" ? d.tool_calls_executed : 0;
-    var pages = Math.max(0, calls - searches);
-    var parts = [];
-    if (searches > 0) parts.push("searched the web " + (searches === 1 ? "once" : searches + " times"));
-    if (pages > 0) parts.push("read " + pages + (pages === 1 ? " page" : " pages"));
-    return parts.join(", ");
+    var callsText = calls + " web tool " + (calls === 1 ? "call" : "calls");
+    if (searches > 0) {
+      var text = "searched the web " + (searches === 1 ? "once" : searches + " times");
+      return calls > searches ? text + " (" + callsText + ")" : text;
+    }
+    return calls > 0 ? callsText : "";
   }
 
   function formatMeta(m) {
@@ -4475,8 +4477,11 @@
     // otherwise refuse the request. Capped so one reply can't run up a bill.
     if (storageGet(KEYS.web) === "1" && modelCanUseTools(model)) {
       body.tools = [
-        { type: "openrouter:web_search", parameters: { max_uses: WEB_MAX_SEARCHES, max_results: 5 } },
-        { type: "openrouter:web_fetch", parameters: { max_uses: WEB_MAX_FETCHES, max_content_tokens: 20000 } }
+        // Exa for both: a provider's own search or fetch ignores max_uses
+        // (only Anthropic's honours it), so the caps and the price stated
+        // in settings would not hold.
+        { type: "openrouter:web_search", parameters: { engine: "exa", max_uses: WEB_MAX_SEARCHES, max_results: 5 } },
+        { type: "openrouter:web_fetch", parameters: { engine: "exa", max_uses: WEB_MAX_FETCHES, max_content_tokens: 20000 } }
       ];
       body.max_tool_calls = WEB_MAX_SEARCHES + WEB_MAX_FETCHES;
     }

@@ -2999,13 +2999,17 @@ await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "found it"
 await send("what happened today?");
 await idle();
 wreq = await lastSent();
-check("web: on, the search and page tools are sent with caps", JSON.stringify(wreq.tools.map(t => t.type)) === JSON.stringify(["openrouter:web_search", "openrouter:web_fetch"]) && wreq.tools[0].parameters.max_uses === 3 && wreq.tools[1].parameters.max_uses === 3 && wreq.max_tool_calls === 6, JSON.stringify([wreq.tools, wreq.max_tool_calls]));
-check("web: the footer says how often it searched and read", (await footerNow()).includes("searched the web 2 times, read 1 page"), await footerNow());
+check("web: on, the search and page tools are sent with caps", JSON.stringify(wreq.tools.map(t => t.type)) === JSON.stringify(["openrouter:web_search", "openrouter:web_fetch"]) && wreq.tools[0].parameters.max_uses === 3 && wreq.tools[1].parameters.max_uses === 3 && wreq.tools.every(t => t.parameters.engine === "exa") && wreq.max_tool_calls === 6, JSON.stringify([wreq.tools, wreq.max_tool_calls]));
+check("web: the footer gives the searches and tool calls as reported", (await footerNow()).includes("searched the web 2 times (3 web tool calls)"), await footerNow());
 check("web: the choice is kept", (await page.evaluate(() => localStorage.getItem("orc_web"))) === "1");
 await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "plain", usage: { server_tool_use_details: { web_search_requests: 1 } } }));
 await send("once");
 await idle();
-check("web: a single search reads naturally", (await footerNow()).includes("searched the web once") && !(await footerNow()).includes("read"), await footerNow());
+check("web: a single search reads naturally", (await footerNow()).includes("searched the web once") && !(await footerNow()).includes("tool call"), await footerNow());
+await page.evaluate(() => window.__scenarios.push({ kind: "ok", text: "page only", usage: { server_tool_use_details: { tool_calls_requested: 1, tool_calls_executed: 1 } } }));
+await send("read this page");
+await idle();
+check("web: tool calls without searches are still shown", (await footerNow()).includes("1 web tool call") && !(await footerNow()).includes("searched"), await footerNow());
 // A model the catalogue says can't use tools: nothing is sent, and settings say so.
 await openSettings();
 await page.click("#reset-filters");

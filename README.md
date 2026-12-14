@@ -141,9 +141,10 @@ just static files.
 - **Web search, if you switch it on.** In settings, *Let the model search
   the web and read pages* gives the model OpenRouter's web search and page
   reading tools; the model decides when it needs them and OpenRouter runs
-  them. Off by default. Each search costs about $0.007 plus the tokens of
-  what it reads; a reply may search up to 3 times and read up to 3 pages.
-  The footer says how often it did. Models that can't use tools are left
+  them, through Exa. Off by default. Each search costs about $0.007 and
+  each page about $0.001, plus the tokens of what it reads; a reply may
+  search up to 3 times and read up to 3 pages. The footer gives the
+  searches and web tool calls as OpenRouter reports them. Models that can't use tools are left
   out, and settings say so.
 - **Prompt cache in the footer.** When the provider reports it, a reply's
   footer says how much of the prompt was read from its cache ("9,800 cached
